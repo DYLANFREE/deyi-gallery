@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head><meta name="robots" content="noindex, follow"><meta name="deyi-site-prefix" content="/deyi-gallery"><base href="/deyi-gallery/mintflow/index.html"><link rel="canonical" href="https://xn--92tne1h89u.love/projects/mintflow"><meta property="og:type" content="article"><meta property="og:title" content="铸流 MintFlow"><meta property="og:description" content="打开即看最近 180 天 USDT 与 USDC 合计净铸造、净销毁、总供应趋势，以及 BTC、ETH 同期价格。"><meta property="og:url" content="https://dylanfree.github.io/deyi-gallery/projects/mintflow"><meta property="og:image" content="https://dylanfree.github.io/deyi-gallery/share/tools.png"><meta name="twitter:card" content="summary_large_image">
+  <head><meta name="robots" content="noindex, follow"><meta name="deyi-site-prefix" content="/deyi-gallery"><base href="/deyi-gallery/mintflow/index.html"><link rel="canonical" href="https://xn--92tne1h89u.love/projects/mintflow"><meta property="og:type" content="article"><meta property="og:title" content="铸流 MintFlow"><meta property="og:description" content="USDT 与 USDC 总供应从 2014 年起按自然年展示。净铸造、净销毁与 BTC、ETH 价格按日对照，默认最近 180 天。"><meta property="og:url" content="https://dylanfree.github.io/deyi-gallery/projects/mintflow"><meta property="og:image" content="https://dylanfree.github.io/deyi-gallery/share/tools.png"><meta name="twitter:card" content="summary_large_image">
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#edf5f2" />
@@ -8,7 +8,7 @@
     
     <meta
       name="description"
-      content="默认查看最近 180 天 USDT 与 USDC 合计净铸造、净销毁、总供应量，以及 BTC、ETH 同期价格走势。"
+      content="USDT 与 USDC 总供应从 2014 年起按自然年展示。净铸造、净销毁与 BTC、ETH 价格按日对照，默认最近 180 天。"
     />
     
     
@@ -19,7 +19,7 @@
   </head>
   <body
     data-dashboard-mode="snapshot"
-    data-data-url="/deyi-gallery/mintflow/data/cache.json"
+    data-data-url="/deyi-gallery/mintflow/data/calendar-history.json"
   >
     <a class="skip-link" href="#main-content">跳到主要内容</a>
 
@@ -57,10 +57,10 @@
 
       <section class="dashboard-intro" aria-labelledby="pageTitle">
         <p class="eyebrow">USDT + USDC 合计</p>
-        <h1 id="pageTitle">稳定币铸造与销毁</h1>
-        <p class="signal-sentence" id="signalSentence">正在读取最近 180 天供应数据...</p>
+        <h1 id="pageTitle">稳定币供应年表</h1>
+        <p class="signal-sentence" id="signalSentence">正在读取历年供应数据…</p>
         <p class="observation-line">
-          <span>最新完整 UTC 日</span>
+          <span>总量最新完整 UTC 日</span>
           <strong id="observationDate">--</strong>
           <span aria-hidden="true">·</span>
           <span id="fetchTime">--</span>
@@ -69,32 +69,62 @@
 
       <section class="summary-rail" aria-label="合计与日期范围">
         <article class="headline-metric">
-          <span>当前总供应</span>
+          <a class="metric-jump" href="#annual-supply"><span>当前总供应</span><i aria-hidden="true">↓</i></a>
           <strong id="supplyValue">--</strong>
           <small id="supplyMeta">USDT + USDC 合计</small>
         </article>
         <article class="headline-metric">
-          <span id="netChangeLabel">180 天净变化</span>
+          <a class="metric-jump" href="#daily-flow"><span id="netChangeLabel">180 天净变化</span><i aria-hidden="true">↓</i></a>
           <strong id="netChangeValue">--</strong>
           <small id="netChangeMeta">--</small>
         </article>
-        <div class="period-control">
-          <span class="control-label">查看周期</span>
-          <div class="segmented" id="rangeControl" aria-label="查看周期">
-            <button type="button" data-range="30">30 天</button>
-            <button type="button" data-range="90">90 天</button>
-            <button type="button" data-range="180" class="is-active">180 天</button>
-            <button type="button" data-range="365">1 年</button>
-          </div>
-        </div>
       </section>
 
       <div class="chart-stack">
-        <section class="chart-tool primary-chart" aria-labelledby="flowChartTitle">
+        <section id="annual-supply" class="chart-tool trend-chart" aria-labelledby="supplyChartTitle">
           <header class="section-heading">
             <div>
-              <p class="section-kicker">每日合计 / 价格期初 = 100</p>
+              <p class="section-kicker">USDT + USDC / 自然年</p>
+              <h2 id="supplyChartTitle">稳定币总供应量趋势</h2>
+            </div>
+            <div class="chart-heading-tools">
+              <p class="trend-readout" id="trendReadout">—</p>
+              <div class="segmented" id="supplyScale" role="group" aria-label="供应量纵轴刻度">
+                <button type="button" data-scale="linear" aria-pressed="true" class="is-active">线性</button>
+                <button type="button" data-scale="log" aria-pressed="false" title="按倍数查看早期规模">对数</button>
+              </div>
+            </div>
+          </header>
+          <div class="chart-frame supply-frame">
+            <div
+              id="supplyChart"
+              class="supply-chart"
+              role="img"
+              aria-label="从 2014 年起的 USDT 与 USDC 年度流通供应量图"
+            ></div>
+          </div>
+          <footer class="chart-footnote">
+            <i data-lucide="waves"></i>
+            <span>菱形标出 USDT 创始年的链上发行量。折线从有流通量记录的年末起算，空心点表示尚未结束的自然年。</span>
+          </footer>
+          <details class="annual-detail">
+            <summary>逐年查看数值与来源</summary>
+            <div class="annual-table-wrap"><table><caption class="sr-only">USDT、USDC 各年观测日的流通量和净变化，按美元面值</caption><thead><tr><th scope="col">观测日</th><th scope="col">USDT</th><th scope="col">USDC</th><th scope="col">合计流通</th><th scope="col">较上年末</th></tr></thead><tbody id="annualRows"></tbody></table></div>
+          </details>
+        </section>
+
+        <section id="daily-flow" class="chart-tool primary-chart" aria-labelledby="flowChartTitle">
+          <header class="section-heading">
+            <div>
+              <p class="section-kicker" id="flowKicker">每日合计 / 价格期初 = 100</p>
               <h2 id="flowChartTitle">日度净铸造 / 净销毁与 BTC / ETH</h2>
+              <div class="segmented flow-ranges" id="rangeControl" role="group" aria-label="日度铸造观察周期">
+                <button type="button" data-range="30" aria-pressed="false" disabled>30 天</button>
+                <button type="button" data-range="90" aria-pressed="false" disabled>90 天</button>
+                <button type="button" data-range="180" aria-pressed="true" class="is-active" disabled>180 天</button>
+                <button type="button" data-range="365" aria-pressed="false" disabled>1 年</button>
+              </div>
+              <p id="flowSummary" class="flow-summary" aria-live="polite"></p>
             </div>
             <div class="chart-heading-tools">
               <div class="price-tags" id="priceReadouts" aria-label="BTC 与 ETH 最新价格">
@@ -112,34 +142,12 @@
               id="flowChart"
               class="flow-chart"
               role="img"
-              aria-label="USDT 与 USDC 合计日度净铸造、净销毁及 BTC、ETH 同期价格走势"
+              aria-label="USDT 与 USDC 合计日度净铸造、净销毁及 BTC、ETH 同期收盘价格指数"
             ></div>
           </div>
           <footer class="chart-footnote">
             <i data-lucide="info"></i>
-            <span>零线上方是当日合计净铸造，零线下方是当日合计净销毁；橙、蓝线分别是 BTC、ETH 的同期价格指数。柱线同图用于发现异常，不单独证明因果。</span>
-          </footer>
-        </section>
-
-        <section class="chart-tool trend-chart" aria-labelledby="supplyChartTitle">
-          <header class="section-heading">
-            <div>
-              <p class="section-kicker">USDT + USDC / 名义流通供应</p>
-              <h2 id="supplyChartTitle">稳定币总供应量趋势</h2>
-            </div>
-            <p class="trend-readout" id="trendReadout">--</p>
-          </header>
-          <div class="chart-frame supply-frame">
-            <div
-              id="supplyChart"
-              class="supply-chart"
-              role="img"
-              aria-label="USDT 与 USDC 合计总供应量趋势图"
-            ></div>
-          </div>
-          <footer class="chart-footnote">
-            <i data-lucide="waves"></i>
-            <span>这条线只回答总量是在扩张还是收缩。铸造与销毁是流动性倾向的代理，不等同于已经发生的现货买入或卖出。</span>
+            <span id="flowNote">柱为供应净变化，橙、蓝线分别为 BTC 与 ETH 的价格指数。</span>
           </footer>
         </section>
       </div>
@@ -148,11 +156,11 @@
     <footer class="page-footer">
       <div>
         <strong>铸流 MintFlow</strong>
-        <span>先看总量，再看异常；不把供应变化直接当成交易信号。</span>
+        <span>按美元面值统计 USDT 与 USDC 的流通规模。</span>
       </div>
       <div class="footer-links">
-        <a href="https://defillama.com/stablecoins" target="_blank" rel="noreferrer">DeFiLlama</a>
-        <a href="https://www.coinbase.com/exchange" target="_blank" rel="noreferrer">Coinbase</a>
+        <a href="https://coinmarketcap.com/currencies/tether/historical-data/" target="_blank" rel="noreferrer">CoinMarketCap</a>
+        <a href="https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=usdt_omni&amp;metrics=SplyCur&amp;start_time=2014-10-06&amp;end_time=2014-12-31&amp;page_size=100" target="_blank" rel="noreferrer">Coin Metrics</a>
         <a href="https://tether.to/en/transparency/" target="_blank" rel="noreferrer">Tether</a>
         <a href="https://www.circle.com/transparency" target="_blank" rel="noreferrer">Circle</a>
       </div>
@@ -170,56 +178,28 @@
         </button>
       </div>
       <div class="method-content">
-        <section>
-          <span class="method-index">01</span>
-          <div>
-            <h3>只看 USDT + USDC 合计</h3>
-            <p>总供应量按两种稳定币的跨链流通供应直接相加，金额按稳定币面值计算，不使用价格波动后的市值。</p>
-          </div>
-        </section>
-        <section>
-          <span class="method-index">02</span>
-          <div>
-            <h3>柱子表示每日净变化</h3>
-            <p>每日净变化 = 当日合计供应量 - 前一日合计供应量。正值记为净铸造，负值记为净销毁；页面不设置额外门槛，所有有效日都显示。</p>
-          </div>
-        </section>
-        <section>
-          <span class="method-index">03</span>
-          <div>
-            <h3>它是流动性代理，不是成交事实</h3>
-            <p>铸造通常意味着潜在流动性增加，销毁通常意味着流动性退出倾向，但代币可能仍在财库，也可能涉及换发或跨链操作。它们不等同于已经发生的现货买入或卖出。</p>
-          </div>
-        </section>
-        <section>
-          <span class="method-index">04</span>
-          <div>
-            <h3>价格只做同期参照</h3>
-            <p>BTC 与 ETH 都以所选周期首个有效收盘价归一为 100，悬停显示真实美元收盘价。供应与价格放在同一日期上方便观察，但不据此宣称因果。</p>
-          </div>
-        </section>
-        <section>
-          <span class="method-index">05</span>
-          <div>
-            <h3>数据来源与更新</h3>
-            <p>供应数据来自 DeFiLlama Stablecoins API；BTC、ETH 价格优先来自 Coinbase 日线，失败时回退到 DeFiLlama 日度收盘价。公开版读取最近一次按需发布的有效数据快照，不在浏览器里直接访问上游。</p>
-          </div>
-        </section>
+        <section><span class="method-index">01</span><div><h3>创始记录与流通口径</h3><p>USDT 于 2014 年 10 月 6 日在 Omni 首次发行。创始年的菱形取自 Coin Metrics 的链上已发行量，单独展示。USDC 于 2018 年 9 月 26 日公开上线，此前合计只含 USDT。</p></div></section>
+        <section><span class="method-index">02</span><div><h3>一年取一个观测点</h3><p>完整年度取 12 月 31 日 UTC 的流通枚数，按每枚 1 美元面值相加。本年取快照中最近一个已结束、两币数据齐全的 UTC 日，日期标在图上。</p></div></section>
+        <section><span class="method-index">03</span><div><h3>净变化的算法</h3><p>下图每根柱比较相邻两个完整 UTC 日的合计流通量，正为净铸造、负为净销毁。最近 180 天对应 180 根日柱，第一根也与前一天比较。缺少可比数据时留空。</p></div></section>
+        <section><span class="method-index">04</span><div><h3>两个价格如何对照</h3><p>BTC 和 ETH 各以当前观察窗口内第一个有效美元收盘价为 100。点按某天可看美元收盘价、区间涨跌和两种稳定币各自的净变化。</p></div></section>
+        <section><span class="method-index">05</span><div><h3>数据来源与更新</h3><p>年度流通量取自 CoinMarketCap 年末日线，当年取最近完整观测日。每日铸造图沿用 DeFiLlama 跨链流通量，价格优先采用 Coinbase 日线，缺少时使用标明来源的回退数据。两张图使用各自的站内快照。</p></div></section>
       </div>
       <div class="method-sources">
         <span>一手与数据源</span>
-        <a href="https://tether.to/en/transparency/" target="_blank" rel="noreferrer">Tether Transparency <i data-lucide="arrow-up-right"></i></a>
-        <a href="https://www.circle.com/transparency" target="_blank" rel="noreferrer">Circle Transparency <i data-lucide="arrow-up-right"></i></a>
-        <a href="https://defillama.com/stablecoins" target="_blank" rel="noreferrer">DeFiLlama Stablecoins <i data-lucide="arrow-up-right"></i></a>
-        <a href="https://www.coinbase.com/exchange" target="_blank" rel="noreferrer">Coinbase Exchange <i data-lucide="arrow-up-right"></i></a>
+        <a href="https://tether.io/news/eight-years-of-stability-and-innovation/" target="_blank" rel="noreferrer">Tether 发行记录 ↗</a>
+        <a href="https://www.circle.com/blog/usd-coin-launches-with-wide-ecosystem-support" target="_blank" rel="noreferrer">Circle 上线公告 ↗</a>
+        <a href="https://defillama.com/stablecoins" target="_blank" rel="noreferrer">DeFiLlama 日度供应 ↗</a>
+        <a href="https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles" target="_blank" rel="noreferrer">Coinbase 日线 ↗</a>
+        <a href="https://coinmarketcap.com/currencies/tether/historical-data/" target="_blank" rel="noreferrer">USDT 历史数据 ↗</a>
+        <a href="https://coinmarketcap.com/currencies/usd-coin/historical-data/" target="_blank" rel="noreferrer">USDC 历史数据 ↗</a>
       </div>
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div class="loading-layer" id="loadingLayer" aria-live="polite">
       <span class="loading-mark"><i data-lucide="activity"></i></span>
-      <strong>正在读取 180 天供应变化</strong>
-      <span>对齐 USDT、USDC 与 BTC、ETH 日度数据...</span>
+      <strong>正在读取稳定币历史</strong>
+      <span>对齐各年的供应量与价格…</span>
     </div>
 
     <script src="/deyi-gallery/mintflow/vendor/echarts.min.js"></script>

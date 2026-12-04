@@ -296,3 +296,63 @@ export function formatDate(date, withYear = false) {
     day: "numeric",
   }).format(parsed);
 }
+
+// One bar represents one UTC day. Keep a separate preceding close for the first bar.
+export function dailyFlowWindow(snapshot, days) {
+  if (![30, 90, 180, 365].includes(days)) throw new Error("铸造观察周期无效");
+  const end = snapshot?.latestObservation;
+  const endTime = Date.parse(end + "T00:00:00Z");
+  if (
+    snapshot?.schemaVersion !== 3 ||
+    !Number.isFinite(Date.parse(snapshot.fetchedAt)) ||
+    !Number.isFinite(endTime) ||
+    new Date(endTime).toISOString().slice(0, 10) !== end
+  ) {
+    throw new Error("日度快照缺少有效的观测日期");
+  }
+  const supplies = ["USDT", "USDC"].map((symbol) => {
+    const assets = snapshot.assets?.filter((a) => a.symbol === symbol);
+    if (assets?.length !== 1 || !Array.isArray(assets[0].totalSeries))
+      throw new Error("日度供应数据不完整");
+    const values = new Map();
+    for (const { date, supply } of assets[0].totalSeries) {
+      if (values.has(date)) throw new Error("同一币种存在重复观测日");
+      values.set(date, Number.isFinite(supply) && supply > 0 ? supply : null);
+    }
+    if (values.get(end) == null) throw new Error("最新观测日缺少供应量");
+    return values;
+  });
+  const actualDelta = (after, before) => (after == null || before == null ? null : after - before);
+  const supplyAt = (date) => {
+    const [usdt, usdc] = supplies.map((values) => values.get(date));
+    return usdt == null || usdc == null ? null : usdt + usdc;
+  };
+  const baseline = dateAfter(end, -days);
+  const daily = [];
+  let previous = baseline;
+  for (let offset = 1; offset <= days; offset++) {
+    const date = dateAfter(baseline, offset);
+    const [usdtDelta, usdcDelta] = supplies.map((values) =>
+      actualDelta(values.get(date), values.get(previous))
+    );
+    daily.push({
+      date,
+      usdtDelta,
+      usdcDelta,
+      delta: usdtDelta === null || usdcDelta === null ? null : usdtDelta + usdcDelta,
+    });
+    previous = date;
+  }
+  const startSupply = supplyAt(baseline),
+    endSupply = supplyAt(end);
+  return {
+    daily,
+    baseline,
+    end,
+    startSupply,
+    net: actualDelta(endSupply, startSupply),
+    rate: startSupply ? endSupply / startSupply - 1 : null,
+    monthNet: actualDelta(endSupply, supplyAt(dateAfter(end, -30))),
+    prices: buildPriceOverlay(snapshot, daily).filter((a) => ["BTC", "ETH"].includes(a.symbol)),
+  };
+}

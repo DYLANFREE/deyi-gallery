@@ -1034,3 +1034,38 @@ main {
     height: 340px;
   }
 }
+/* The overview always spans the entire archive. The rolling day controls belong to the flow chart. */
+.summary-rail { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.trend-chart .chart-heading-tools { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.trend-chart .segmented { width:auto; }
+.trend-chart .segmented button { min-width:48px; }
+#annual-supply, #daily-flow { scroll-margin-top:72px; }
+.metric-jump { width:fit-content; color:var(--metal-muted); text-decoration:none; }
+.metric-jump i { padding-left:5px; font-style:normal; font-size:11px; }
+.metric-jump:is(:hover,:focus-visible) { color:var(--wood-primary); text-decoration:underline; }
+.flow-ranges { display:inline-flex; margin-top:9px; width:auto; max-width:100%; }
+.flow-ranges button { min-width:56px; min-height:38px; padding-inline:8px; white-space:nowrap; }
+.flow-summary { margin:7px 0 0; color:var(--metal-muted); font-size:12px; line-height:1.55; font-variant-numeric:tabular-nums; }
+.annual-detail { padding:0 22px; border-top:1px solid var(--metal-line); color:var(--metal-ink); }
+.annual-detail summary { padding:11px 0; cursor:pointer; font-size:12px; font-weight:650; color:var(--wood-primary); }
+.annual-table-wrap { overflow-x:auto; padding-bottom:10px; }
+.annual-detail table { width:100%; border-collapse:collapse; text-align:right; font-size:12px; font-variant-numeric:tabular-nums; }
+.annual-detail th, .annual-detail td { padding:7px 5px; border-top:1px solid var(--metal-line); white-space:nowrap; }
+.annual-detail th { font-weight:600; color:var(--metal-muted); }
+.annual-detail tr > :first-child { text-align:left; }
+.annual-detail a { color:var(--wood-primary); text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--metal-line-strong); }
+.tooltip-row span { color:var(--metal-muted); }
+.tooltip-row b { color:var(--metal-ink); }
+@media (max-width:700px) {
+  .annual-detail { padding-inline:12px; }
+  .trend-chart .chart-heading-tools { justify-content:space-between; gap:8px; }
+  .supply-frame { height:255px; }
+  .headline-metric { min-width:0; }
+  .annual-detail td,.annual-detail th { font-size:11px;padding-inline:3px; }
+}
+
+
+@media (max-width:700px) {
+  /* The project reader already keeps its return navigation in the header. */
+  .mintflow-embedded body > a[data-deyi-return] { position:static !important; display:table; margin:0 auto 18px; }
+}

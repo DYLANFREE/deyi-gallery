@@ -1,533 +1,516 @@
-import {
-  buildDashboardView,
-  buildPriceOverlay,
-  buildSupplyTrend,
-  classifyDirection,
-  formatCompact,
-  formatDate,
-  formatPercent,
-  formatSigned,
-} from "./analytics.js";
+import { calendarHistory } from "./calendar.js";
+import { dailyFlowWindow, formatCompact, formatDate, formatPercent, formatSigned } from "./analytics.js";
 
-const config = {
-  mode: document.body.dataset.dashboardMode || "service",
-  dataUrl: document.body.dataset.dataUrl || "/api/dashboard",
-  refreshUrl: document.body.dataset.refreshUrl || "",
+const el = (id) => document.getElementById(id);
+if (window.self !== window.top) document.documentElement.classList.add("mintflow-embedded");
+const palette = {
+  supply: "#147c60",
+  up: "#15916d",
+  down: "#cc5847",
+  ink: "#26332d",
+  muted: "#62736a",
+  grid: "rgba(39,68,52,.13)",
+  BTC: "#f7931a",
+  ETH: "#627eea",
+  issue: "#926630",
 };
-
-const state = {
-  snapshot: null,
-  days: 180,
-  flowChart: null,
-  supplyChart: null,
-  toastTimer: null,
+const chartBase = {
+  animation: false,
+  grid: { top: 32, right: 24, bottom: 36, left: 62 },
+  tooltip: {
+    trigger: "axis",
+    confine: true,
+    backgroundColor: "#fffdf6",
+    borderColor: "#b9c5b9",
+    borderWidth: 1,
+    padding: [10, 12],
+    textStyle: { color: palette.ink, fontSize: 12 },
+    axisPointer: { type: "line", lineStyle: { color: palette.muted } },
+  },
 };
-
-const dom = {
-  loadingLayer: document.querySelector("#loadingLayer"),
-  errorBanner: document.querySelector("#errorBanner"),
-  errorText: document.querySelector("#errorText"),
-  retryButton: document.querySelector("#retryButton"),
-  sourceState: document.querySelector("#sourceState"),
-  sourceStateText: document.querySelector("#sourceStateText"),
-  refreshButton: document.querySelector("#refreshButton"),
-  methodButton: document.querySelector("#methodButton"),
-  methodDialog: document.querySelector("#methodDialog"),
-  closeMethodButton: document.querySelector("#closeMethodButton"),
-  signalSentence: document.querySelector("#signalSentence"),
-  observationDate: document.querySelector("#observationDate"),
-  fetchTime: document.querySelector("#fetchTime"),
-  supplyValue: document.querySelector("#supplyValue"),
-  supplyMeta: document.querySelector("#supplyMeta"),
-  netChangeLabel: document.querySelector("#netChangeLabel"),
-  netChangeValue: document.querySelector("#netChangeValue"),
-  netChangeMeta: document.querySelector("#netChangeMeta"),
-  flowChart: document.querySelector("#flowChart"),
-  supplyChart: document.querySelector("#supplyChart"),
-  priceReadouts: document.querySelector("#priceReadouts"),
-  trendReadout: document.querySelector("#trendReadout"),
-  toast: document.querySelector("#toast"),
-};
-
-const COLORS = {
-  positive: "#15916d",
-  negative: "#cc5847",
-  ink: "#152a24",
-  muted: "#60746e",
-  line: "rgba(23, 62, 52, 0.12)",
-  btc: "#f7931a",
-  eth: "#627eea",
-};
-
-function callIcons() {
-  if (window.lucide?.createIcons) {
-    window.lucide.createIcons({ attrs: { "stroke-width": 1.8 } });
-  }
-}
-
-function escapeHtml(value) {
-  return String(value)
+let history = null,
+  supplyChart,
+  flowChart;
+let scale = "linear",
+  flowDays = 180,
+  dailySnapshot = null,
+  requestId = 0,
+  toastTimer;
+const missing = "—";
+const amount = (value, digits = 2) => (Number.isFinite(value) ? formatCompact(value, digits) : missing);
+const deltaText = (value) => (Number.isFinite(value) ? formatSigned(value).replace(/^-/, "−") : missing);
+const percentage = (value) => (Number.isFinite(value) ? formatPercent(value).replace(/^-/, "−") : missing);
+const fullNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+const escape = (value) =>
+  String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+    .replaceAll('"', "&quot;");
+const priceText = (price, symbol) =>
+  Number.isFinite(price)
+    ? new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: symbol === "BTC" ? 0 : 2,
+        minimumFractionDigits: 0,
+      }).format(price)
+    : missing;
+const cutoffLabel = (row) => (row.partial ? "截至 " + formatDate(row.date) : "年末");
+
+function say(message) {
+  el("toast").textContent = message;
+  el("toast").classList.add("is-visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el("toast").classList.remove("is-visible"), 2300);
 }
 
-function setLoading(isLoading) {
-  dom.loadingLayer.classList.toggle("is-hidden", !isLoading);
-  dom.refreshButton.classList.toggle("is-spinning", isLoading);
-  dom.refreshButton.disabled = isLoading;
+function axisLabels(labels, available) {
+  const slots = Math.max(2, Math.floor(available / 46));
+  const jump = Math.max(1, Math.ceil((labels.length - 1) / (slots - 1)));
+  return {
+    fontSize: 10,
+    color: palette.muted,
+    showMinLabel: true,
+    showMaxLabel: true,
+    interval: (index) =>
+      index === 0 ||
+      index === labels.length - 1 ||
+      (index % jump === 0 && labels.length - 1 - index >= jump / 2),
+  };
 }
 
-function setError(message = "数据暂时无法载入，请稍后重试。") {
-  dom.errorText.textContent = message;
-  dom.errorBanner.hidden = false;
+function axis(name, more = {}) {
+  return {
+    type: "value",
+    name,
+    nameTextStyle: { color: palette.muted, fontSize: 10 },
+    axisLine: { show: false },
+    axisTick: { show: false },
+    axisLabel: { color: palette.muted, fontSize: 10, formatter: (v) => amount(v, 0) },
+    splitLine: { lineStyle: { color: palette.grid } },
+    ...more,
+  };
 }
 
-function clearError() {
-  dom.errorBanner.hidden = true;
+function tooltipRow(label, value) {
+  return '<div class="tooltip-row"><span>' + escape(label) + "</span><b>" + escape(value) + "</b></div>";
 }
 
-function showToast(message) {
-  dom.toast.textContent = message;
-  dom.toast.classList.add("is-visible");
-  clearTimeout(state.toastTimer);
-  state.toastTimer = setTimeout(() => dom.toast.classList.remove("is-visible"), 3200);
+function sourceDayUrl(id, date) {
+  const start = Date.parse(date + "T00:00:00Z") / 1000;
+  return (
+    "https://api.coinmarketcap.com/data-api/v3/cryptocurrency/historical?" +
+    new URLSearchParams({
+      id: String(id),
+      convertId: "2781",
+      interval: "1d",
+      timeStart: String(start),
+      timeEnd: String(start + 86399),
+    })
+  );
 }
 
-function setSourceState() {
-  const runtime = state.snapshot?.runtime;
-  const warnings = state.snapshot?.warnings ?? [];
-  const pricesComplete = (state.snapshot?.prices?.length ?? 0) >= 2;
-  const fallbackWarnings = warnings.filter((warning) => warning.includes("close-only fallback"));
-  const priceFallback = pricesComplete && warnings.length > 0 && fallbackWarnings.length === warnings.length;
-  const partial = !pricesComplete || (warnings.length > 0 && !priceFallback);
-  const stale = Boolean(runtime?.refreshError);
-  const snapshotMode = config.mode === "snapshot";
-
-  dom.sourceState.classList.toggle("is-stale", stale || partial || priceFallback);
-  dom.sourceState.classList.toggle("is-live", !stale && !partial && !priceFallback);
-  dom.sourceStateText.textContent = stale
-    ? snapshotMode ? "快照不可用" : "使用缓存"
-    : priceFallback
-      ? snapshotMode ? "价格回退 · 快照" : "价格使用回退"
-      : partial
-        ? snapshotMode ? "部分数据 · 快照" : "部分数据缺失"
-        : snapshotMode ? "按需数据快照" : "数据正常";
-
-  dom.sourceState.title = stale
-    ? snapshotMode
-      ? `公开快照载入失败：${runtime.refreshError}`
-      : `刷新失败，显示最近成功缓存：${runtime.refreshError}`
-    : priceFallback
-      ? "Coinbase K 线暂不可用；价格层显示 DeFiLlama 日度收盘价。"
-      : partial
-        ? `部分数据未更新：${warnings.join("；") || "BTC / ETH 价格缺失"}`
-        : snapshotMode
-          ? "公开版使用最近一次按需发布的有效数据快照"
-          : "供应与价格数据来自最近一次成功刷新";
+function sourceValue(label, url, title) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  link.textContent = label;
+  link.title = title;
+  return link;
 }
 
-function renderMetadata() {
-  const { snapshot } = state;
-  dom.observationDate.textContent = snapshot.latestObservation
-    ? formatDate(snapshot.latestObservation, true)
-    : "--";
-
-  const fetched = new Date(snapshot.fetchedAt);
-  dom.fetchTime.textContent = Number.isNaN(fetched.getTime())
-    ? "更新时间未知"
-    : `更新于 ${fetched.toLocaleString("zh-CN", {
-      month: "numeric",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    })}`;
-  setSourceState();
+function renderDetails() {
+  const rows = [...history.annual].reverse().map((point) => {
+    const row = document.createElement("tr"),
+      day = document.createElement("th");
+    day.scope = "row";
+    day.textContent = point.date;
+    row.append(day);
+    for (const [key, id] of [
+      ["usdt", 825],
+      ["usdc", 3408],
+    ]) {
+      const cell = row.insertCell(),
+        v = point[key];
+      if (v !== null)
+        cell.append(
+          sourceValue(
+            amount(v),
+            sourceDayUrl(id, point.date),
+            fullNumber.format(v) + " 枚 · 查看当日原始记录"
+          )
+        );
+      else if (key === "usdt" && point.issued !== null) {
+        const params = new URLSearchParams({
+          assets: "usdt_omni",
+          metrics: "SplyCur",
+          start_time: point.date,
+          end_time: point.date,
+        });
+        cell.append(
+          sourceValue(
+            fullNumber.format(point.issued) + " 枚 · 已发行",
+            "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?" + params,
+            "Omni 链上已发行量"
+          )
+        );
+      } else cell.textContent = key === "usdc" && point.date < history.usdcLaunch ? "未发行" : missing;
+    }
+    const total = row.insertCell();
+    total.textContent = amount(point.total);
+    if (point.total !== null) total.title = fullNumber.format(point.total) + " 美元面值";
+    row.insertCell().textContent = deltaText(point.delta);
+    return row;
+  });
+  el("annualRows").replaceChildren(...rows);
 }
 
-function directionText(view) {
-  const direction = classifyDirection(view.totalDelta, view.startSupply);
-  if (direction.key === "flat") return "基本持平";
-  return direction.label;
+function renderSummary() {
+  const latest = history.annual.at(-1);
+  el("observationDate").textContent = formatDate(latest.date, true);
+  el("fetchTime").textContent =
+    "快照生成于 " + new Date(history.fetchedAt).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+  el("sourceStateText").textContent = "按需数据快照";
+  el("sourceState").classList.remove("is-stale");
+  el("supplyValue").textContent = amount(latest.total, 2);
+  el("supplyMeta").textContent = "USDT " + amount(latest.usdt, 2) + " + USDC " + amount(latest.usdc, 2);
+  el("signalSentence").textContent =
+    history.inception.date.replaceAll("-", ".") +
+    "，USDT 在 Omni 首发 " +
+    fullNumber.format(history.inception.issued) +
+    " 枚。" +
+    history.usdcLaunch.replaceAll("-", ".") +
+    "，USDC 上线。";
+  el("trendReadout").textContent =
+    history.annual[0].year +
+    " — " +
+    latest.year +
+    " · " +
+    (latest.partial ? "本年截至 " + formatDate(latest.date) : "全年");
 }
 
-function renderSignal(view, recentView) {
-  const current = `过去 ${state.days} 天合计${directionText(view)} ${formatCompact(Math.abs(view.totalDelta))}`;
-  const recent = state.days > 30
-    ? `；最近 30 天${directionText(recentView)} ${formatCompact(Math.abs(recentView.totalDelta))}`
-    : "";
-  dom.signalSentence.textContent = `${current}${recent}。`;
+function supplyTip(params) {
+  const point = history.annual[params[0]?.dataIndex];
+  if (!point) return "";
+  const fields = [
+    tooltipRow("USDT 流通", amount(point.usdt)),
+    tooltipRow("USDC 流通", point.date < history.usdcLaunch ? "未发行" : amount(point.usdc)),
+    tooltipRow("合计流通", amount(point.total)),
+    tooltipRow("较上年末", deltaText(point.delta)),
+  ];
+  if (point.issued !== null)
+    fields.unshift(tooltipRow("Omni 链上已发行", fullNumber.format(point.issued) + " 枚"));
+  return "<strong>" + point.year + " 年 · " + cutoffLabel(point) + "</strong>" + fields.join("");
 }
 
-function renderHeadline(view) {
-  const direction = view.totalDelta > 0 ? "positive" : view.totalDelta < 0 ? "negative" : "";
-  dom.supplyValue.textContent = formatCompact(view.endSupply, 1);
-  dom.supplyMeta.textContent = "USDT + USDC 合计";
-  dom.netChangeLabel.textContent = `${state.days} 天净变化`;
-  dom.netChangeValue.textContent = formatSigned(view.totalDelta);
-  dom.netChangeValue.classList.toggle("is-positive", direction === "positive");
-  dom.netChangeValue.classList.toggle("is-negative", direction === "negative");
-  dom.netChangeMeta.textContent = `${formatPercent(view.changePct)} · 期初 ${formatCompact(view.startSupply, 1)}`;
-  dom.trendReadout.textContent = `${formatCompact(view.endSupply, 1)} · ${state.days} 天 ${formatPercent(view.changePct)}`;
-  dom.trendReadout.classList.toggle("is-positive", direction === "positive");
-  dom.trendReadout.classList.toggle("is-negative", direction === "negative");
-}
-
-function formatUsdPrice(value, symbol = "") {
-  if (!Number.isFinite(Number(value))) return "--";
-  const digits = symbol === "BTC" ? 0 : 2;
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
-}
-
-function priceColor(asset) {
-  return COLORS[asset?.symbol?.toLowerCase()] ?? asset?.color ?? COLORS.ink;
-}
-
-function renderPriceOverview(priceOverlay) {
-  const assets = ["BTC", "ETH"]
-    .map((symbol) => priceOverlay.find((asset) => asset.symbol === symbol))
-    .filter(Boolean);
-
-  dom.priceReadouts.innerHTML = assets.length
-    ? assets.map((asset) => {
-      const direction = asset.periodReturn > 0 ? "is-positive" : asset.periodReturn < 0 ? "is-negative" : "";
-      return `<span class="price-tag ${asset.symbol.toLowerCase()}">
-        <i aria-hidden="true"></i>
-        <strong>${escapeHtml(asset.symbol)}</strong>
-        <b>${escapeHtml(formatUsdPrice(asset.endPrice, asset.symbol))}</b>
-        <small class="${direction}">${escapeHtml(formatPercent(asset.periodReturn))}</small>
-      </span>`;
-    }).join("")
-    : '<span class="price-tag is-empty">价格暂不可用</span>';
-}
-
-function flowTooltip(params, view, priceOverlay) {
-  const date = params[0]?.axisValue;
-  if (!date) return "";
-  const point = view.daily.find((item) => item.date === date);
-  const raw = point?.total ?? 0;
-  const contributionRows = ["USDT", "USDC"].map((symbol) => {
-    const value = point?.contributions?.[symbol];
-    if (!Number.isFinite(value)) return "";
-    return `<div class="tooltip-row"><span>${symbol}</span><b>${escapeHtml(formatSigned(value))}</b></div>`;
-  }).join("");
-  const priceRows = ["BTC", "ETH"].map((symbol) => priceOverlay.find((asset) => asset.symbol === symbol))
-    .filter(Boolean)
-    .map((asset) => {
-      const observation = asset.aligned.find((item) => item.date === date);
-      const relativeReturn = observation?.index != null ? observation.index / 100 - 1 : null;
-      return `<div class="tooltip-row price">
-        <span><i style="background:${escapeHtml(priceColor(asset))}"></i>${escapeHtml(asset.symbol)} 收盘</span>
-        <b>${escapeHtml(formatUsdPrice(observation?.price, asset.symbol))}<small>${relativeReturn == null ? "--" : escapeHtml(formatPercent(relativeReturn))}</small></b>
-      </div>`;
-    }).join("");
-
-  const directionClass = raw > 0 ? "positive" : raw < 0 ? "negative" : "";
-  return `<div class="chart-tooltip">
-    <strong>${escapeHtml(formatDate(date, true))}</strong>
-    ${priceRows}
-    <div class="tooltip-divider"></div>
-    <div class="tooltip-row"><span>合计日净变化</span><b class="${directionClass}">${escapeHtml(formatSigned(raw))}</b></div>
-    ${contributionRows}
-  </div>`;
-}
-
-function renderFlowChart(view, priceOverlay) {
-  if (!window.echarts) return;
-  if (!state.flowChart) {
-    state.flowChart = window.echarts.init(dom.flowChart, null, { renderer: "canvas" });
-  }
-
-  const compact = window.innerWidth <= 620;
-  const dates = view.daily.map((point) => point.date);
-  const deltaData = view.daily.map((point) => ({
-    value: point.total,
-    contributions: point.contributions,
-    itemStyle: {
-      color: point.total >= 0 ? COLORS.positive : COLORS.negative,
-      opacity: 0.84,
-      borderRadius: point.total >= 0 ? [2, 2, 0, 0] : [0, 0, 2, 2],
+function renderSupply() {
+  const years = history.annual,
+    labels = years.map((p) => String(p.year));
+  supplyChart.setOption(
+    {
+      ...chartBase,
+      tooltip: { ...chartBase.tooltip, formatter: supplyTip },
+      xAxis: {
+        type: "category",
+        data: labels,
+        boundaryGap: false,
+        axisLabel: axisLabels(labels, supplyChart.getWidth() - 90),
+        axisLine: { lineStyle: { color: palette.grid } },
+        axisTick: { show: false },
+      },
+      yAxis: axis("美元面值", scale === "log" ? { type: "log", logBase: 10 } : { min: 0 }),
+      series: [
+        {
+          name: "USDT + USDC 总供应",
+          type: "line",
+          smooth: false,
+          connectNulls: false,
+          symbol: "circle",
+          symbolSize: 6,
+          lineStyle: { width: 2.6, color: palette.supply },
+          itemStyle: { color: palette.supply },
+          data: years.map((p) =>
+            p.partial && p.total !== null
+              ? {
+                  value: p.total,
+                  symbolSize: 9,
+                  itemStyle: { color: "#fafcf8", borderWidth: 2, borderColor: palette.supply },
+                }
+              : p.total
+          ),
+        },
+        {
+          name: "创始年链上已发行",
+          type: "scatter",
+          symbol: "diamond",
+          symbolSize: 10,
+          clip: false,
+          itemStyle: { color: palette.issue },
+          data: years.map((p) => p.issued),
+          z: 4,
+        },
+      ],
     },
-  }));
-  const priceSeries = ["BTC", "ETH"]
-    .map((symbol) => priceOverlay.find((asset) => asset.symbol === symbol))
-    .filter(Boolean)
-    .map((asset) => ({
-      name: asset.symbol,
+    { notMerge: true }
+  );
+}
+
+function renderFlow(view, snapshot) {
+  const { daily, prices } = view;
+  el("netChangeLabel").textContent = flowDays + " 天净变化";
+  el("netChangeValue").textContent = deltaText(view.net);
+  el("netChangeValue").classList.toggle("is-negative", view.net < 0);
+  el("netChangeValue").classList.toggle("is-positive", view.net > 0);
+  el("netChangeMeta").textContent =
+    "较期初 " + percentage(view.rate) + " · 期初 " + amount(view.startSupply, 1);
+  const labels = daily.map((p) => p.date);
+  const amountAndRate =
+    deltaText(view.net) + (view.rate === null ? "" : "（" + percentage(view.rate) + "）");
+  el("flowSummary").textContent =
+    "近 " +
+    flowDays +
+    " 天净变化 " +
+    amountAndRate +
+    (flowDays > 30 && view.monthNet !== null ? " · 近 30 天 " + deltaText(view.monthNet) : "");
+  el("flowNote").textContent =
+    labels[0] +
+    " 至 " +
+    view.end +
+    "（UTC）。柱为 USDT、USDC 跨链流通供应的每日净变化。BTC、ETH 按各自在窗口内的首个有效收盘价归一为 100。供应来源 DeFiLlama，价格来源 " +
+    (snapshot.priceSource?.name || "见日度快照") +
+    "。";
+  el("priceReadouts").innerHTML = prices
+    .map((a) => {
+      const last = a.aligned.findLast((p) => Number.isFinite(p.price) && p.price > 0);
+      const change = last?.index == null ? null : last.index / 100 - 1;
+      const title = last ? a.symbol + " · " + last.date + " 收盘" : a.symbol + " 价格暂缺";
+      return (
+        '<span title="' +
+        escape(title) +
+        '" class="price-tag ' +
+        a.symbol.toLowerCase() +
+        '"><i aria-hidden="true"></i><strong>' +
+        a.symbol +
+        "</strong><b>" +
+        escape(priceText(last?.price, a.symbol)) +
+        '</b><small class="' +
+        (change > 0 ? "is-positive" : change < 0 ? "is-negative" : "") +
+        '">' +
+        escape(percentage(change)) +
+        "</small></span>"
+      );
+    })
+    .join("");
+  if (!prices.length) el("priceReadouts").textContent = "价格暂不可用";
+  const lagging = prices.flatMap((asset) => {
+    const last = asset.aligned.findLast((point) => point.price > 0);
+    if (!last) return [asset.symbol + " 暂缺"];
+    return last.date < view.end ? [asset.symbol + " 价格截至 " + last.date] : [];
+  });
+  if (lagging.length) el("flowNote").textContent += " " + lagging.join("，") + "。";
+  const compact = flowChart.getWidth() < 620;
+  const series = [
+    {
+      name: "日度净铸造 / 净销毁",
+      type: "bar",
+      yAxisIndex: 0,
+      barMaxWidth: 14,
+      data: daily.map((p) =>
+        p.delta === null
+          ? null
+          : {
+              value: p.delta,
+              itemStyle: { color: p.delta >= 0 ? palette.up : palette.down, opacity: 0.84 },
+            }
+      ),
+      markLine: {
+        silent: true,
+        symbol: "none",
+        label: { show: false },
+        data: [{ yAxis: 0 }],
+        lineStyle: { color: palette.muted, type: "dashed" },
+      },
+    },
+    ...prices.map((a) => ({
+      name: a.symbol,
       type: "line",
       yAxisIndex: 1,
-      data: asset.aligned.map((point) => point.index),
+      data: a.aligned.map((day) => day.index),
       symbol: "none",
       connectNulls: false,
       smooth: 0.12,
-      lineStyle: { width: compact ? 1.8 : 2.3, color: priceColor(asset) },
-      itemStyle: { color: priceColor(asset) },
-      emphasis: { focus: "series", lineStyle: { width: 3 } },
+      lineStyle: { width: compact ? 1.8 : 2.3, color: palette[a.symbol] },
+      itemStyle: { color: palette[a.symbol] },
       z: 5,
-    }));
-
-  renderPriceOverview(priceOverlay);
-  state.flowChart.setOption({
-    animationDuration: 420,
-    animationEasing: "cubicOut",
-    grid: {
-      top: 34,
-      right: compact ? 48 : 62,
-      bottom: 44,
-      left: compact ? 58 : 74,
-    },
-    tooltip: {
-      trigger: "axis",
-      confine: true,
-      axisPointer: { type: "line", lineStyle: { color: "rgba(21,42,36,.36)" } },
-      backgroundColor: "#152a24",
-      borderWidth: 0,
-      padding: [10, 12],
-      textStyle: { color: "#fff", fontFamily: "inherit", fontSize: 12 },
-      formatter: (params) => flowTooltip(params, view, priceOverlay),
-      extraCssText: "box-shadow: 0 12px 30px rgba(21,42,36,.2);",
-    },
-    xAxis: {
-      type: "category",
-      data: dates,
-      boundaryGap: true,
-      axisLine: { lineStyle: { color: COLORS.line } },
-      axisTick: { show: false },
-      axisLabel: {
-        color: COLORS.muted,
-        fontSize: 10,
-        hideOverlap: true,
-        formatter: (value) => formatDate(value),
-      },
-    },
-    yAxis: [
-      {
-        type: "value",
-        name: compact ? "日净变化" : "USDT + USDC 日净变化",
-        nameTextStyle: { color: COLORS.muted, fontSize: 10, align: "left" },
-        axisLabel: { color: COLORS.muted, fontSize: 10, formatter: (value) => formatCompact(value, 0) },
-        axisLine: { show: false },
-        axisTick: { show: false },
-        splitLine: { lineStyle: { color: "rgba(23, 62, 52, 0.08)" } },
-      },
-      {
-        type: "value",
-        scale: true,
-        name: compact ? "价格指数" : "价格指数 · 期初=100",
-        nameTextStyle: { color: COLORS.muted, fontSize: 10, align: "right" },
-        axisLabel: { color: COLORS.muted, fontSize: 10, formatter: (value) => Number(value).toFixed(0) },
-        axisLine: { show: false },
-        axisTick: { show: false },
-        splitLine: { show: false },
-      },
-    ],
-    series: [
-      {
-        name: "日度净铸造 / 净销毁",
-        type: "bar",
-        yAxisIndex: 0,
-        barMaxWidth: 14,
-        barMinHeight: 1,
-        data: deltaData,
-        emphasis: { itemStyle: { opacity: 1 } },
-        markLine: {
-          silent: true,
-          symbol: "none",
-          lineStyle: { color: "rgba(21, 42, 36, .25)", type: "dashed" },
-          data: [{ yAxis: 0 }],
+    })),
+  ];
+  const width = flowChart.getWidth(),
+    left = compact ? 58 : 74,
+    right = compact ? 48 : 62;
+  flowChart.setOption(
+    {
+      ...chartBase,
+      grid: { ...chartBase.grid, left, right },
+      tooltip: {
+        ...chartBase.tooltip,
+        formatter: (params) => {
+          const index = params[0]?.dataIndex,
+            point = daily[index];
+          if (!point) return "";
+          const pricesAtDate = prices
+            .map((a) => {
+              const q = a.aligned[index],
+                change = q.index === null ? null : q.index / 100 - 1;
+              return tooltipRow(
+                a.symbol + " 收盘",
+                priceText(q.price, a.symbol) + (change === null ? "" : " · " + percentage(change))
+              );
+            })
+            .join("");
+          return (
+            "<strong>" +
+            escape(formatDate(point.date, true)) +
+            "</strong>" +
+            pricesAtDate +
+            tooltipRow("合计日净变化", deltaText(point.delta)) +
+            tooltipRow("USDT", deltaText(point.usdtDelta)) +
+            tooltipRow("USDC", deltaText(point.usdcDelta))
+          );
         },
-        z: 2,
       },
-      ...priceSeries,
-    ],
-  }, { notMerge: true });
-}
-
-function supplyTooltip(params, view) {
-  const point = params[0]?.data;
-  if (!point) return "";
-  const change = view.startSupply ? point.value / view.startSupply - 1 : 0;
-  return `<div class="chart-tooltip">
-    <strong>${escapeHtml(formatDate(point.date, true))}</strong>
-    <div class="tooltip-row"><span>USDT + USDC 总供应</span><b>${escapeHtml(formatCompact(point.value, 2))}</b></div>
-    <div class="tooltip-note">相对期初 ${escapeHtml(formatPercent(change))}</div>
-  </div>`;
-}
-
-function renderSupplyChart(view) {
-  if (!window.echarts) return;
-  if (!state.supplyChart) {
-    state.supplyChart = window.echarts.init(dom.supplyChart, null, { renderer: "canvas" });
-  }
-
-  const compact = window.innerWidth <= 620;
-  const trend = buildSupplyTrend(view);
-  state.supplyChart.setOption({
-    animationDuration: 420,
-    animationEasing: "cubicOut",
-    grid: {
-      top: 20,
-      right: compact ? 20 : 30,
-      bottom: 42,
-      left: compact ? 58 : 74,
-    },
-    tooltip: {
-      trigger: "axis",
-      confine: true,
-      axisPointer: { type: "line", lineStyle: { color: "rgba(21,42,36,.36)" } },
-      backgroundColor: "#152a24",
-      borderWidth: 0,
-      padding: [10, 12],
-      textStyle: { color: "#fff", fontFamily: "inherit", fontSize: 12 },
-      formatter: (params) => supplyTooltip(params, view),
-      extraCssText: "box-shadow: 0 12px 30px rgba(21,42,36,.2);",
-    },
-    xAxis: {
-      type: "category",
-      data: trend.map((point) => point.date),
-      boundaryGap: false,
-      axisLine: { lineStyle: { color: COLORS.line } },
-      axisTick: { show: false },
-      axisLabel: {
-        color: COLORS.muted,
-        fontSize: 10,
-        hideOverlap: true,
-        formatter: (value) => formatDate(value),
-      },
-    },
-    yAxis: {
-      type: "value",
-      scale: true,
-      name: compact ? "总供应" : "USDT + USDC 总供应",
-      nameTextStyle: { color: COLORS.muted, fontSize: 10, align: "left" },
-      axisLabel: { color: COLORS.muted, fontSize: 10, formatter: (value) => formatCompact(value, 0) },
-      axisLine: { show: false },
-      axisTick: { show: false },
-      splitLine: { lineStyle: { color: "rgba(23, 62, 52, 0.08)" } },
-    },
-    series: [{
-      name: "USDT + USDC 总供应",
-      type: "line",
-      data: trend.map((point) => ({ value: point.supply, date: point.date })),
-      symbol: "none",
-      smooth: 0.16,
-      lineStyle: { width: 2.5, color: COLORS.positive },
-      itemStyle: { color: COLORS.positive },
-      areaStyle: {
-        color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: "rgba(21,145,109,.24)" },
-          { offset: 1, color: "rgba(21,145,109,.02)" },
-        ]),
-      },
-      emphasis: { focus: "series", lineStyle: { width: 3.2 } },
-    }],
-  }, { notMerge: true });
-}
-
-function renderCurrentView() {
-  if (!state.snapshot) return;
-  const view = buildDashboardView(state.snapshot, {
-    asset: "ALL",
-    days: state.days,
-  });
-  const recentView = state.days > 30
-    ? buildDashboardView(state.snapshot, { asset: "ALL", days: 30 })
-    : view;
-  const priceOverlay = buildPriceOverlay(state.snapshot, view.daily);
-
-  renderMetadata();
-  renderSignal(view, recentView);
-  renderHeadline(view);
-  renderFlowChart(view, priceOverlay);
-  renderSupplyChart(view);
-}
-
-async function fetchDashboard({ force = false } = {}) {
-  setLoading(true);
-  clearError();
-  try {
-    const separator = config.dataUrl.includes("?") ? "&" : "?";
-    const url = force ? `${config.dataUrl}${separator}t=${Date.now()}` : config.dataUrl;
-    const response = await fetch(url, { cache: "no-store" });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "数据不可用");
-    state.snapshot = config.mode === "snapshot"
-      ? {
-        ...payload,
-        runtime: {
-          refreshError: null,
-          cacheAgeMs: Date.now() - Date.parse(payload.fetchedAt),
-          updateMode: "published-snapshot",
+      xAxis: {
+        type: "category",
+        data: labels,
+        boundaryGap: true,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: palette.grid } },
+        axisLabel: {
+          ...axisLabels(labels, width - left - right),
+          formatter: (v) => v.slice(5).replace("-", "/"),
         },
-      }
-      : payload;
-    renderCurrentView();
-    return true;
-  } catch (error) {
-    setError(error instanceof Error ? error.message : "数据不可用");
-    return false;
-  } finally {
-    setLoading(false);
-  }
+      },
+      yAxis: [
+        axis(compact ? "日净变化" : "USDT + USDC 日净变化", {
+          nameTextStyle: { align: "left", color: palette.muted, fontSize: 10 },
+        }),
+        axis(compact ? "价格指数" : "价格指数 · 期初=100", {
+          nameTextStyle: { align: "right", color: palette.muted, fontSize: 10 },
+          scale: true,
+          splitLine: { show: false },
+          axisLabel: { color: palette.muted, fontSize: 10, formatter: (v) => Math.round(v) },
+        }),
+      ],
+      series,
+    },
+    { notMerge: true }
+  );
 }
 
-async function refreshData() {
-  if (config.refreshUrl) {
-    setLoading(true);
-    try {
-      const response = await fetch(config.refreshUrl, { method: "POST", cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.error || payload.refreshError || "刷新失败");
-      }
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "刷新失败");
-      showToast("刷新失败，继续显示当前缓存");
-      setLoading(false);
-      return;
+function showAnnualSnapshot(snapshot) {
+  if (!window.echarts) throw new Error("图表组件未能载入");
+  history = calendarHistory(snapshot);
+  if (!supplyChart) supplyChart = window.echarts.init(el("supplyChart"));
+  renderSummary();
+  renderDetails();
+  renderSupply();
+}
+
+function showDailySnapshot(snapshot) {
+  if (!window.echarts) throw new Error("图表组件未能载入");
+  const view = dailyFlowWindow(snapshot, flowDays);
+  if (!flowChart) flowChart = window.echarts.init(el("flowChart"));
+  renderFlow(view, snapshot);
+  dailySnapshot = snapshot;
+  for (const button of el("rangeControl").querySelectorAll("button")) button.disabled = false;
+}
+
+async function loadSnapshot(manual = false) {
+  const requested = ++requestId;
+  el("refreshButton").disabled = true;
+  if (!history && !dailySnapshot) el("loadingLayer").classList.remove("is-hidden");
+  async function update(url, previous, show) {
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const next = await res.json();
+    if (requested !== requestId) return;
+    if (previous && next.latestObservation < previous.latestObservation) throw new Error("较旧的快照");
+    if (
+      !previous ||
+      previous.fetchedAt !== next.fetchedAt ||
+      previous.latestObservation !== next.latestObservation
+    )
+      show(next);
+    el("loadingLayer").classList.add("is-hidden");
+  }
+  const [annual, daily] = await Promise.allSettled([
+    update(document.body.dataset.dataUrl, history, showAnnualSnapshot),
+    update(new URL("./data/cache.json", import.meta.url), dailySnapshot, showDailySnapshot),
+  ]);
+  if (requested !== requestId) return;
+  const problems = [];
+  if (annual.status === "rejected")
+    problems.push(history ? "年度趋势显示上次成功载入的数据。" : "年度趋势暂时无法载入。");
+  if (daily.status === "rejected")
+    problems.push(dailySnapshot ? "日度铸造显示上次成功载入的数据。" : "日度铸造暂时无法载入。");
+  if (annual.status === "rejected" && !history) el("signalSentence").textContent = "年度总量快照暂时无法载入。";
+  if (daily.status === "rejected" && !dailySnapshot) el("flowSummary").textContent = "日度铸造快照暂时无法载入。";
+  el("errorText").textContent = problems.join(" ");
+  el("errorBanner").hidden = problems.length === 0;
+  el("sourceStateText").textContent = problems.length ? "快照需要重载" : "按需数据快照";
+  el("sourceState").classList.toggle("is-stale", problems.length > 0);
+  el("loadingLayer").classList.add("is-hidden");
+  el("refreshButton").disabled = false;
+  if (manual && !problems.length) say("已重新载入公开数据快照");
+}
+
+el("supplyScale").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-scale]");
+  if (!button || !history) return;
+  scale = button.dataset.scale;
+  for (const item of el("supplyScale").querySelectorAll("button")) {
+    item.classList.toggle("is-active", item === button);
+    item.setAttribute("aria-pressed", String(item === button));
+  }
+  renderSupply();
+});
+el("rangeControl").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-range]");
+  if (!button || !dailySnapshot) return;
+  flowDays = Number(button.dataset.range);
+  renderFlow(dailyFlowWindow(dailySnapshot, flowDays), dailySnapshot);
+  for (const item of el("rangeControl").querySelectorAll("button")) {
+    item.classList.toggle("is-active", item === button);
+    item.setAttribute("aria-pressed", String(item === button));
+  }
+});
+el("refreshButton").addEventListener("click", () => loadSnapshot(true));
+el("retryButton").addEventListener("click", () => loadSnapshot(true));
+el("methodButton").addEventListener("click", () => el("methodDialog").showModal());
+el("closeMethodButton").addEventListener("click", () => el("methodDialog").close());
+el("methodDialog").addEventListener("click", (event) => {
+  if (event.target === el("methodDialog")) el("methodDialog").close();
+});
+let resizeFrame;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    if (history) {
+      supplyChart.resize();
+      renderSupply();
     }
-  }
-
-  const loaded = await fetchDashboard({ force: true });
-  showToast(loaded
-    ? config.mode === "snapshot" ? "已重新载入公开数据快照" : "数据已刷新"
-    : "数据载入失败");
-}
-
-function bindControls() {
-  document.querySelectorAll("#rangeControl button").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.days = Number(button.dataset.range);
-      document.querySelectorAll("#rangeControl button").forEach((item) => {
-        item.classList.toggle("is-active", item === button);
-      });
-      renderCurrentView();
-    });
+    if (dailySnapshot) {
+      flowChart.resize();
+      renderFlow(dailyFlowWindow(dailySnapshot, flowDays), dailySnapshot);
+    }
   });
-
-  dom.refreshButton.addEventListener("click", refreshData);
-  dom.retryButton.addEventListener("click", () => fetchDashboard({ force: true }));
-  dom.methodButton.addEventListener("click", () => dom.methodDialog.showModal());
-  dom.closeMethodButton.addEventListener("click", () => dom.methodDialog.close());
-  dom.methodDialog.addEventListener("click", (event) => {
-    if (event.target === dom.methodDialog) dom.methodDialog.close();
-  });
-  window.addEventListener("resize", () => {
-    state.flowChart?.resize();
-    state.supplyChart?.resize();
-  });
-}
-
-bindControls();
-callIcons();
-fetchDashboard();
-setInterval(() => {
-  if (!document.hidden) fetchDashboard();
-}, 5 * 60 * 1000);
+});
+window.lucide?.createIcons({ attrs: { "stroke-width": 1.8 } });
+loadSnapshot();
+setInterval(
+  () => {
+    if (!document.hidden) loadSnapshot();
+  },
+  5 * 60 * 1000
+);
